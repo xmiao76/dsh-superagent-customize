@@ -154,6 +154,12 @@ const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOSt
 const stopped = (ctx: SourceContext, round: Round): boolean => !!round.signal?.aborted || !ctx.config(SOURCE)
 export interface Retry { since: string; pr: boolean; failedAt?: string; attempts?: number }
 const RETRY_WINDOW_MS = 24 * 3600_000
+/**
+ * How far a notified thread is read back before the notification window. GitHub can report a thread after the comment
+ * that changed it is already older than the window the notification opens, and reading only the window would drop that
+ * comment silently; Trigger IDs are deterministic, so the overlap re-reads events the store already holds.
+ */
+export const NOTIFICATION_LOOKBACK_MS = 10 * 60_000
 /** True when GitHub returns HTTP 410 (Gone); HTTP 404 is retried because it can indicate revoked access to a private repository. */
 const deleted = (error: unknown): boolean => error instanceof CliError && error.code === 410
 /** Records a failed read on the Thread and in the round; deleted (410) or abandoned (24h+) threads do not fail the round. */
@@ -320,7 +326,8 @@ async function pollNotifications(ctx: SourceContext, round: Round): Promise<{ co
     const address = githubAddress(notification.subject.url ?? '', repository)
     if (!address || address.discussion || items.has(address.number)) continue
     const { number, pr } = address
-    items.set(number, { since: [state.get(KV.github.cursor(number)) ?? since, since].sort().at(-1)!, pr })
+    const floor = [state.get(KV.github.cursor(number)) ?? since, since].sort().at(-1)!
+    items.set(number, { since: new Date(Date.parse(floor) - NOTIFICATION_LOOKBACK_MS).toISOString(), pr })
   }
   for (const [number, item] of items) {
     if (stopped(ctx, round)) return { count: notifications.length, interval }

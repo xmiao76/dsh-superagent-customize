@@ -8,7 +8,7 @@ import { runFeishu } from '../src/sources/feishu-loops.ts'
 import { commentTrigger, githubAddress, githubChannel, issueTrigger, type GithubComment, type GithubIssue } from '../src/sources/github-trigger.ts'
 import { claimPull, observePull, pullEndNotices, pullOf, ticketBranch, type Pull } from '../src/sources/github-pull.ts'
 import { ciCounts, ciFact, ciSummary } from '../src/sources/github-read.ts'
-import { apply as applyGithub, githubKind, pollFailure, pollRound } from '../src/sources/github.ts'
+import { apply as applyGithub, githubKind, NOTIFICATION_LOOKBACK_MS, pollFailure, pollRound } from '../src/sources/github.ts'
 import { pollThreads as pollGithubThreads } from '../src/sources/github.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { cursorAt, POLL_HORIZON_MS } from '../src/sources/poll.ts'
@@ -589,7 +589,7 @@ describe('github source', () => {
     expect(h.receive.mock.calls.map(([trigger]) => trigger.meta.number)).toEqual([13])
     // The cursor moved together with the Issue it does not cover yet.
     expect(Date.parse(h.store.get<string>('github-since')!)).toBeGreaterThan(Date.parse('2026-09-08T00:00:00.000Z'))
-    expect(h.store.get('github-retry')).toEqual({ 12: { since: '2026-09-08T00:00:00.000Z', pr: false, attempts: 1, failedAt: expect.any(String) } })
+    expect(h.store.get('github-retry')).toEqual({ 12: { since: lookedBack('2026-09-08T00:00:00.000Z'), pr: false, attempts: 1, failedAt: expect.any(String) } })
     expect(h.store.threads.get('github:12')!.meta.pollError).toContain('Bad Gateway')
     Object.assign(routes, { notifications: [], 'issues/12': issue(12, { created_at: '2026-08-01T00:00:00Z' }),
       'issues/12/comments': [mention(2, 12, '2026-09-08T02:00:00Z')] })
@@ -831,6 +831,8 @@ describe('github source', () => {
       [`issues/${item.number}/comments`, comments[item.number] ?? []]])) }
     return { routes, reads: github(h, routes) }
   }
+  /** The read floor of a notified Thread: its window start, stepped back by the lookback that covers GitHub's report lag. */
+  const lookedBack = (since: string) => new Date(Date.parse(since) - NOTIFICATION_LOOKBACK_MS).toISOString()
   it('takes in a new Issue from its notification as a Trigger with its body, addressed to the agent when the body mentions it', async () => {
     const h = host()
     // A pull request reported at its Issue address, and an Issue the agent opened itself, add nothing.
@@ -858,8 +860,29 @@ describe('github source', () => {
     await pollRound(h)
     const expected = commentTrigger(comment, { number: 12, isPr: false, url }, 'conversation', 'agent-bot')
     expect(h.receive.mock.calls.map(([trigger]) => trigger)).toEqual([expected])
-    // An Issue has only its conversation; the comments are read since the notification cursor.
-    const since = encodeURIComponent('2026-09-08T00:00:00.000Z')
+    // An Issue has only its conversation; the comments are read since the notification cursor, stepped back for GitHub's lag.
+    const since = encodeURIComponent(lookedBack('2026-09-08T00:00:00.000Z'))
+    expect(reads.filter(path => path.includes('/comments'))).toEqual([`issues/12/comments?per_page=100&since=${since}`])
+    h.store.close()
+  })
+  it('reads a comment GitHub reports only after it is already older than the notification window', async () => {
+    const h = host()
+    // The poll's window starts at 09:00:11 and GitHub reports the thread at 09:00:16 for a comment posted at 09:00:05,
+    // so the comment is older than the window that its notification opens.
+    const comment: GithubComment = { id: 6, body: '@agent-bot please fix this', user: { login: 'alice', type: 'User' },
+      html_url: 'https://github.com/acme/widgets/issues/12#issuecomment-6', created_at: '2026-09-09T09:00:05.000Z',
+      updated_at: '2026-09-09T09:00:05.000Z' }
+    h.store.set('github-since', '2026-09-09T09:00:11.000Z')
+    const reads = github(h, {
+      notifications: [{ id: 'n12', updated_at: '2026-09-09T09:00:16.000Z', reason: 'mention', repository: { full_name: 'acme/widgets' },
+        subject: { url: 'https://api.github.com/repos/acme/widgets/issues/12', type: 'Issue', title: '' } }],
+      'issues/12': issue(12, { created_at: '2026-08-01T00:00:00Z' }),
+      'issues/12/comments': [comment],
+    })
+    await pollRound(h)
+    expect(h.receive.mock.calls.map(([trigger]) => trigger.text)).toEqual(['@agent-bot please fix this'])
+    // The body of an Issue opened before the window stays unread; the lookback covers only the late-reported comment.
+    const since = encodeURIComponent(lookedBack('2026-09-09T09:00:11.000Z'))
     expect(reads.filter(path => path.includes('/comments'))).toEqual([`issues/12/comments?per_page=100&since=${since}`])
     h.store.close()
   })
