@@ -9,18 +9,26 @@ import { delimiter, join, resolve } from 'node:path'
 import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { Deployment } from '../deployment.ts'
 import { SetupError } from '../setup.ts'
-import { CliError } from './commands.ts'
+import { CliError, cliCommand } from './commands.ts'
 
 const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 /** Markers of files written under the project's earlier names (`dsh-tag`, `dsh-go`, `dsh-freelancer`), which `dsh-superagent` owns and replaces too. */
 const LEGACY_MARKERS = ['dsh-tag', 'dsh-go', 'dsh-freelancer'].map(name => `# Written by ${name} on every start; edits are lost.`)
 /** Commands workers need, which `blockedCommands` cannot block: the shims and git. */
 export const WORKER_COMMANDS: readonly string[] = ['gh', 'git', 'lark-cli']
+export function reservedWorkerCommand(name: string): boolean {
+  const command = process.platform === 'win32' ? name.toLowerCase().replace(/\.(exe|ps1|cmd|bat)$/, '') : name
+  return WORKER_COMMANDS.includes(command)
+}
 export const workerBin = (stateDir: string): string => join(stateDir, 'worker-bin')
 export const workerGitConfig = (stateDir: string): string => join(stateDir, 'worker-gitconfig')
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 const gitQuote = (value: string): string => `"${value.replace(/[\\"]/g, char => `\\${char}`)}"`
-export const credentialHelper = (cli: string): string => `!${shellQuote(cli)} auth git-credential`
+const shellProgram = (cli: string): string => {
+  const [program, args] = cliCommand(cli, [])
+  return [program, ...args].map(arg => shellQuote(process.platform === 'win32' ? arg.replaceAll('\\', '/') : arg)).join(' ')
+}
+export const credentialHelper = (cli: string): string => `!${shellProgram(cli)} auth git-credential`
 
 export function sameDirectory(a: string, b: string): boolean {
   const real = (path: string): string => { try { return realpathSync(path) } catch { return resolve(path) } }
@@ -84,25 +92,34 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   for (const name of before) { const file = join(dir, name); if (!await written(file)) throw new SetupError('foreignFile', { file }) }
   // Workers may be running concurrently: write each shim to a temp file and atomically rename it so no command ever resolves past the shim directory.
   const kept = new Set<string>()
-  const shim = async (name: string, body: string): Promise<void> => {
-    const temporary = join(dir, `.${name}.${process.pid}.tmp`)
-    await writeFile(temporary, `#!/bin/sh\n${MARKER}\n${body}\n`, { mode: 0o755 })
-    await rename(temporary, join(dir, name))
-    kept.add(name)
+  const shim = async (name: string, content: string): Promise<void> => {
+    await own(join(dir, name), content, 0o755)
+    kept.add(process.platform === 'win32' ? name.toLowerCase() : name)
   }
   const withoutShims = [
-    `self=${shellQuote(dir)}`, 'rest=', 'IFS=:', 'set -f',
+    `self=${shellQuote(dir)}`, ...(process.platform === 'win32' ? ['self=$(cygpath -u "$self") || exit 1'] : []), 'rest=', 'IFS=:', 'set -f',
     'for entry in $PATH; do [ "$entry" = "$self" ] || rest="${rest:+$rest:}$entry"; done',
     'set +f', 'unset IFS', 'PATH=$rest', 'export PATH',
   ].join('\n')
-  const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
-  const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
-  await shim('gh', run(github.cli))
-  await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'))
-  for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {
-    await shim(name, fail(`${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
+  const psQuote = (value: string): string => `'${value.replaceAll("'", "''")}'`
+  const writeCommand = async (name: string, program: string | undefined, error: string) => {
+    const body = program ? `${withoutShims}\nexec ${shellProgram(program)} "$@"` : `echo ${shellQuote(error)} >&2\nexit 1`
+    await shim(name, `#!/bin/sh\n${MARKER}\n${body}\n`)
+    if (process.platform === 'win32') {
+      const script = program ? [
+        '$previous = $env:PATH',
+        `$env:PATH = ($previous -split ';' | Where-Object { $_ -ne ${psQuote(dir)} }) -join ';'`,
+        `try { & ${psQuote(program)} @args; exit $LASTEXITCODE } finally { $env:PATH = $previous }`,
+      ].join('\n') : `[Console]::Error.WriteLine(${psQuote(error)})\nexit 1`
+      await shim(`${name}.ps1`, `${MARKER}\n${script}\n`)
+    }
   }
-  for (const name of before) if (!kept.has(name)) await unlink(join(dir, name))
+  await writeCommand('gh', github.cli, '')
+  await writeCommand('lark-cli', feishu?.cli, 'lark-cli is unavailable: this installation has no Feishu bot.')
+  for (const name of new Set(blockedCommands.filter(name => !reservedWorkerCommand(name)))) {
+    await writeCommand(name, undefined, `${name} is blocked in this installation; use gh, which acts as ${github.login}.`)
+  }
+  for (const name of before) if (!kept.has(process.platform === 'win32' ? name.toLowerCase() : name)) await unlink(join(dir, name))
   await own(workerGitConfig(stateDir), [
     MARKER,
     // Make git refuse to commit without an explicit identity set by the worker instead of guessing from the operator's OS user.

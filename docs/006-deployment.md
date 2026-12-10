@@ -20,7 +20,7 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 
 ## Prerequisites
 
-- Node.js 22.19+ or 24+, pnpm, git 2.32+, Python 3.8+ and tmux
+- Node.js 24.9 or newer, pnpm and git 2.32+. The Unix service script also uses Python 3.8+ and tmux.
 - GitHub CLI (`gh`) 2.48 or later. Source CLI fields must point to `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
 - A repository on github.com; GitHub Enterprise Server is not supported. To create a checkout per Ticket, keep a local clone from which the prepare command can add worktrees. Install `git-lfs` if that repository uses Git LFS.
 - A model provider configured for DeepSeek Harness. dsh-superagent uses the profile's default model unless the Eval or Execution settings name another.
@@ -68,12 +68,48 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 
    Both configurations share the keychain entry for the app secret. To remove only the bot configuration, delete its directory; do not run `lark-cli config remove`, which would affect the shared secret.
 
+## Windows desktop
+
+Install the Windows desktop release 0.2.2-rc.5, Git for Windows, PowerShell 7 (`pwsh`), the GitHub CLI, Node.js 24.9 or newer and pnpm. Start Desktop once to initialize its profile, then quit the app. From the checkout run:
+
+```powershell
+.\scripts\install-desktop.ps1
+```
+
+The script uses the desktop installation's own launcher, builds the project and links it into the existing `desktop` profile. For a custom app location pass `-Launcher 'D:\Apps\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'`. Reopen Desktop and choose **Superagent**. The first overview should ask for a GitHub repository. The default state directory is `superagent-state` inside the profile. An explicit `stateDir` in the profile patch takes precedence. Back up that directory before replacing a profile.
+
+Once accounts are configured, all sessions in that process inherit Superagent's worker PATH and Git configuration. To keep personal sessions in a separate process, create a dedicated Web profile with the bundled launcher. Run the creation line **only for a new profile**. For an existing one, start at the installer line.
+
+```powershell
+$dsh = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"
+& $dsh superagent --from-default-profile web --dump-config > $null
+.\scripts\install-desktop.ps1 -Profile superagent
+& $dsh --profile superagent --port 3082
+```
+
+Open the URL printed by Harness. Ctrl+C stops the dedicated process. Run the same installer again after updating the checkout.
+
+For an agent-specific GitHub login, save this wrapper as `gh-agent.ps1` and run `.\gh-agent.ps1 auth login` followed by `.\gh-agent.ps1 api user --jq .login` in PowerShell. In **Sources → GitHub**, enter the absolute path to the wrapper and the repository as `owner/name`. Add your GitHub login under **Policy**. Use an absolute native executable or a PowerShell wrapper for the optional Feishu bot as well.
+
+```powershell
+$previous = $env:GH_CONFIG_DIR
+try {
+    $env:GH_CONFIG_DIR = Join-Path $env:LOCALAPPDATA 'dsh-superagent\gh'
+    & gh.exe @args
+    exit $LASTEXITCODE
+} finally {
+    $env:GH_CONFIG_DIR = $previous
+}
+```
+
+Windows sessions use PowerShell. The optional checkout prepare command uses Git for Windows' POSIX shell so existing prepare scripts can still run. Use a path such as `C:/src/widgets` in the checkout example below.
+
 ## Install
 
 Run this block once, on a machine that has no `superagent` profile yet:
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.1-rc.3
+npm install -g @deepseek-ai/dsh@0.2.2-rc.5
 git clone <this repository> dsh-superagent && cd dsh-superagent
 pnpm install && pnpm build
 dsh superagent --from-default-profile web --dump-config > /dev/null
@@ -92,7 +128,7 @@ Copy [examples/profile.cordis.patch.yml](../examples/profile.cordis.patch.yml) t
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `stateDir` | yes | Absolute path: the database, the lock, the command shims in `worker-bin`, the agent's git configuration and, by default, the Ticket directories in `work`. Back it up before upgrades |
+| `stateDir` | profile override | Absolute path: the database, the lock, the command shims in `worker-bin`, the agent's git configuration and, by default, the Ticket directories in `work`. Back it up before upgrades |
 | `promptMaxChars`, `admissionContextMaxPages`, `admissionContextTimeoutMs` | no | The largest saved prompt configuration, and how many Thread pages one assessment reads within what time |
 
 After the first start, edit machine limits in **Settings → Deployment** or the DeepSeek Harness Plugin Manager. Changes apply without restart. `stateDir` cannot be changed there. Invalid values or unknown configuration keys prevent startup; the log identifies the key.

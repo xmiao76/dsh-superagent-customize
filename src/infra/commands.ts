@@ -6,6 +6,12 @@ import { z } from 'zod'
 import type { Deployment } from '../deployment.ts'
 
 const exec = promisify(execFile)
+// Node and the Harness spawn executables directly. Keep each argument separate when launching a PowerShell account wrapper.
+export function cliCommand(program: string, args: readonly string[]): [string, string[]] {
+  return process.platform === 'win32' && program.toLowerCase().endsWith('.ps1')
+    ? ['pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', program, ...args]]
+    : [program, [...args]]
+}
 const TIMEOUT_MS = 90_000
 /**
  * Error thrown by Commands when a CLI invocation fails, capturing stderr diagnostics, API error codes, and exit status without echoing command arguments.
@@ -67,7 +73,7 @@ export class Commands {
   withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
   async run(program: string, args: string[], cwd?: string): Promise<string> {
     try {
-      const { stdout } = await exec(program, args, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
+      const { stdout } = await exec(...cliCommand(program, args), { cwd, windowsHide: true, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
         env: { ...process.env, ...this.environment, GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } })
       return stdout
     } catch (error) { throw commandError(error, program) }

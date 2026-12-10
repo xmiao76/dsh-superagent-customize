@@ -8,6 +8,16 @@ dsh-superagent is a proactive coding agent for one GitHub repository, packaged a
 
 It is also a way of working with an agent: **take as little human attention as possible, and give as much value as possible.** An agent that can act for a whole team can also waste a whole team's attention, so it acts only when asked or when a rule the team wrote allows it, and speaks only when someone must act or can use a result. [docs/000-philosophy.md](docs/000-philosophy.md) explains the principle and what it asks of the operator.
 
+## Windows desktop installation
+
+With DeepSeek Harness Desktop 0.2.2-rc.5, Node.js 24.9 or newer, and pnpm installed, close Harness Desktop and run this from PowerShell in the checkout.
+
+```powershell
+.\scripts\install-desktop.ps1
+```
+
+Reopen Harness and select **Superagent** in the sidebar to configure the GitHub source. The installer links this checkout into the desktop profile. Keep the checkout in place. Once configured, Superagent sets the Git identity environment and command search path for that entire profile. For a separate agent process, use the dedicated profile instructions in [Deployment](docs/006-deployment.md#windows-desktop).
+
 ## Setup
 
 Setup has many steps, so an agent does it with you. Ask your coding agent:
