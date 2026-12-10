@@ -19,6 +19,16 @@ interface Subagents {
   listChildren(parentSessionId: string): Promise<readonly { id: string }[]>
   drainChildren(parent: Agent, childIds: readonly string[]): Promise<void>
 }
+/**
+ * The same operations on DSH's current subagents service: it joins a tree's work, lists descendants with diagnostics,
+ * and interrupts one child instead of releasing children by id. A service with these methods is adapted to `Subagents`;
+ * an older service already offers that form directly.
+ */
+interface CurrentSubagents {
+  waitForTreeWork(root: Agent): Promise<boolean>
+  listDescendants(rootSessionId: string, signal?: AbortSignal): Promise<readonly { id: string; kind: 'child' | 'diagnostic' }[]>
+  interrupt(targetSessionId: string, authority: { kind: 'ancestor'; agent: Agent }): void
+}
 /** How long a stop waits for a killed job to end, collecting its end so the worker is not woken to hear of it. */
 const KILL_WAIT_MS = 10_000
 /** How long a release of subagents may take; it can hold up a shutdown, so DSH's own callers bound it too. */
@@ -27,7 +37,23 @@ const DRAIN_LIMIT_MS = 10_000
 const COLLECT_WAIT_MS = 10 * 60_000
 
 const registry = (ctx: Context): Jobs | undefined => ctx.get('jobs') as Jobs | undefined
-const subagentsOf = (ctx: Context): Subagents | undefined => ctx.get('subagents') as Subagents | undefined
+const subagentsOf = (ctx: Context): Subagents | undefined => {
+  const service = ctx.get('subagents') as (Subagents & Partial<CurrentSubagents>) | undefined
+  if (!service || !service.waitForTreeWork || !service.listDescendants || !service.interrupt) return service
+  const current = service as Subagents & CurrentSubagents
+  return {
+    waitForChildren: root => current.waitForTreeWork(root),
+    // Only children matter here; a diagnostic row names a branch DSH could not read, not a child.
+    listChildren: async rootSessionId => (await current.listDescendants(rootSessionId))
+      .filter(row => row.kind === 'child').map(row => ({ id: row.id })),
+    // Interrupting each child stops its execution; joining the tree then waits for their ends, which DSH delivers to the
+    // worker before the join returns, so the stop's own cancel drops the turn they woke.
+    drainChildren: async (parent, childIds) => {
+      for (const id of childIds) current.interrupt(id, { kind: 'ancestor', agent: parent })
+      await current.waitForTreeWork(parent)
+    },
+  }
+}
 const running = (status: string) => status === 'running' || status === 'stopping'
 /** The jobs the Session owns that run, but those in `except`, such as the ones left to a person. */
 const owned = (jobs: Jobs, sessionId: string, except?: ReadonlySet<string>) =>

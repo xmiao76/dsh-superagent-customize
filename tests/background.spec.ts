@@ -62,6 +62,20 @@ it('joins a worker\'s subagents once for the looks that wait on them, as DSH can
   expect(subagents.waitForChildren).toHaveBeenCalledTimes(1)
 })
 
+it('stops a worker\'s live descendants through a DSH that joins, lists and interrupts instead of releasing by id', async () => {
+  const agent = { id: 'worker-t1', status: 'running', whenIdle: async () => {}, inbox: { nextTurn: [], nextStep: [] }, cancel: vi.fn() } as unknown as
+    Agent & { cancel: ReturnType<typeof vi.fn> }
+  const interrupt = vi.fn()
+  const waitForTreeWork = vi.fn(async () => true)
+  const subagents = { waitForTreeWork, interrupt, listDescendants: vi.fn(async () => [{ id: 'child-1', kind: 'child' as const }]) }
+  const ctx = { get: (name: string) => name === 'subagents' ? subagents : undefined,
+    agents: { get: (id: string) => id === 'child-1' ? agent : undefined } } as unknown as Context
+  await stopSubagents(ctx, agent)
+  expect(interrupt).toHaveBeenCalledWith('child-1', { kind: 'ancestor', agent })
+  expect(waitForTreeWork).toHaveBeenCalledWith(agent)
+  expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: false })
+})
+
 it('gives up a release of subagents that does not end within 10 seconds, and cancels the turn their ends woke', async () => {
   const { ctx, agent } = setup(async () => false, () => new Promise(() => {}))
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
