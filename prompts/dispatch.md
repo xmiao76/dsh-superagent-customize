@@ -49,6 +49,7 @@ Use it only for routing background or explicit human constraints, not implementa
 The host always includes the original trigger reference independently of the note.
 Use the actual source trigger ID, not your own rewrite or a worker summary.
 An idle ticket is not a completed one: consult the concise report or use orchestrator_ticket_request_status for a missing report; it asks only a worker that ended its turn without a report, and wakes no other ticket.
+A waiting report whose summary says the work is done, with nothing running in the background, is also an idle ticket: request its status so its worker ends with a report you can hand off, and never assume another round will come by itself.
 Never read detailed transcripts to invent a plan.
 
 CI and review feedback on a bound PR reaches the worker directly; workers assess the findings and the automated-reviewer budget.

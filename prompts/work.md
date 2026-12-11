@@ -39,6 +39,7 @@ Do not delete ticket directories or rewrite unrelated branches.
 Review changes and run relevant checks.
 A long command goes on as a background job: keep working, or end your turn, as the job's end wakes you with its result; do not poll it, and do not report ready while a job whose result you need runs. Jobs you leave running after a ready, blocked or failed report or a question, such as a server for a person to try, keep running until the assignment ends, without waking you.
 Use orchestrator_report progress for internal updates while the assignment continues; it does not pause work or notify the orchestrator.
+End a turn only with a report the orchestrator can act on: ready, blocked with the decision you need, failed or dropped. A turn that ends after only a progress report and with nothing running in the background leaves the ticket idle, and nothing wakes it for the next round. If the requested change is verified but delivering it needs an approval you do not have, such as pushing or deploying, report blocked with that decision as the question, not progress.
 To answer an explicit human question, include reply_to_trigger_id with that original question trigger ID and the concise answer.
 Never use reply_to_trigger_id to announce ordinary progress or a newly created unfinished PR.
 Use blocked only when implementation actually cannot proceed and a human must act, never merely because an unfinished PR exists.
