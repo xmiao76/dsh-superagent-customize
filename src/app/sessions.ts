@@ -7,7 +7,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { key, liveTicket, type Ticket } from '../core/index.ts'
-import { mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
+import { mandateInstructions, ticketOfSession, workerSessionId } from '../executor/dsh.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { AgentDelivery, messageId } from './delivery.ts'
 import type { Effects } from './effects.ts'
@@ -107,6 +107,20 @@ export class Sessions {
     // Deliver relays and notices to the main Session in the order they were queued.
     host.effects.handle('relay', ({ text }, requestId) => this.prompt(host.masterId, requestId, text, 'steer'), { ordered: true })
     host.effects.handle('notice', ({ value, summary }, name) => this.inject(name, value, summary), { ordered: true })
+  }
+  /**
+   * Decorates the open tickets' worker Sessions that a restarted plugin finds already loaded. A plugin restart disposes the
+   * decorations of live Agents without disposing the Agents, and a delivery to such an Agent is not a new Assignment, so
+   * nothing else would give the worker back its tools and its work-tool restriction.
+   */
+  async adopt(): Promise<void> {
+    for (const ticket of this.host.store.tickets.list()) {
+      if (ticket.ended) continue
+      const agent = this.ctx.agents.get(workerSessionId(ticket.id) as SessionId)
+      if (agent) await this.decorate(agent).catch((error: unknown) => {
+        this.ctx.logger.warn('dsh-superagent could not adopt worker %s: %s', agent.id, String(error))
+      })
+    }
   }
   /** Subscribes to host agent and session events so newly created sessions are decorated and model-budget retries are reflected in health. Call once at startup. */
   install(): void {
